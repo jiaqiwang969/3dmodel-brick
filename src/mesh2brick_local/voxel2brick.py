@@ -7,6 +7,7 @@ import numpy as np
 
 from mesh2brick_local.data.brick_library import brick_library, dimensions_to_brick_id
 from mesh2brick_local.data.brick_structure import Brick, BrickStructure, ConnectivityBrickStructure
+from mesh2brick_local.planning import plan_robotic_operation
 
 
 def first_zero_idx(arr: np.ndarray, axis: int = -1) -> np.ndarray:
@@ -130,64 +131,32 @@ class Voxel2Brick:
         mesh2brick_time = time.time() - t_start
         print(f'Finished in time: {mesh2brick_time:.4f} s | '
               f'# bricks: {len(self.bricks.bricks)} | '
-              f'# connected components: {self.bricks.n_components()} | '
+              f'# connected components: {n_components} | '
               f'# min connected components possible: {min_components_possible} | '
               f'Stability: {stability.max()}')
 
-        return self.bricks.bricks
+        return list(self.bricks.bricks.values())
 
-    def _find_critical_voxels_connectivity(self) -> np.ndarray:
-        # Voxels in the "most connected" component are most critical
-        components = self.bricks.connected_components()
-        component_sizes = [len(c) for c in components]
-        most_connected_component = components[np.argmax(component_sizes)]
-        critical_voxels = np.zeros_like(self.voxels)
-        for node in most_connected_component:
-            x, y, z = self.bricks.node_pos(node)
-            critical_voxels[x, y, z] = 1
-        return critical_voxels
+    def _brickify_voxels_greedy(
+            self,
+            voxel_subset: np.ndarray,
+            priority: Callable,
+            reverse_layer_order: bool = False,
+    ) -> None:
+        self._brickify_voxels(voxel_subset, lambda v, z: self._brickify_layer_greedy(v, z, priority),
+                              reverse_layer_order=reverse_layer_order)
 
-    def _find_critical_voxels_stability(self, stability: np.ndarray) -> np.ndarray:
-        # Voxels with high stability score are most critical
-        critical_voxels = np.zeros_like(self.voxels)
-        threshold = stability.max() * 0.5
-        critical_voxels[stability >= threshold] = 1
-        return critical_voxels
+    def _brickify_voxels_merge(self, voxel_subset: np.ndarray, reverse_layer_order: bool = False) -> None:
+        self._brickify_voxels(voxel_subset, self._brickify_layer_merge, reverse_layer_order=reverse_layer_order)
 
-    def _brickify_voxels_greedy(self, voxel_subset: np.ndarray, priority: Callable,
-                                reverse_layer_order: bool = False) -> None:
+    def _brickify_voxels(
+            self,
+            voxel_subset: np.ndarray,
+            layer_brickify_fn: Callable,
+            reverse_layer_order: bool = False,
+    ) -> None:
         min_z = first_nonzero_idx(voxel_subset.sum(axis=(0, 1)))
         max_z = self.max_z - first_nonzero_idx(voxel_subset.sum(axis=(0, 1))[::-1])
-
-        def layer_brickify_fn(voxels, z):
-            self._brickify_layer_greedy(voxels, z, priority)
-
-        self._brickify_voxel_layers(voxel_subset, min_z, max_z, layer_brickify_fn, reverse_layer_order)
-
-    def _brickify_voxels_merge(self, voxel_subset: np.ndarray) -> None:
-        min_z = first_nonzero_idx(voxel_subset.sum(axis=(0, 1)))
-        max_z = self.max_z - first_nonzero_idx(voxel_subset.sum(axis=(0, 1))[::-1])
-
-        def layer_brickify_fn(voxels, z):
-            self._brickify_layer_merge(voxels, z)
-
-        self._brickify_voxel_layers(voxel_subset, min_z, max_z, layer_brickify_fn, False)
-
-    def _brickify_voxel_layers(self, voxel_subset: np.ndarray, min_z: int, max_z: int,
-                               layer_brickify_fn: Callable, reverse_layer_order: bool) -> None:
-        # Assume voxel_subset is contiguous in z for simplicity
-        assert (((voxel_subset.sum(axis=(0, 1)) != 0) ==
-                 (voxel_subset.sum(axis=(0, 1)) > 0))[min_z:max_z]).all()
-        assert (voxel_subset[..., :min_z] == 0).all()
-        assert (voxel_subset[..., max_z:] == 0).all()
-
-        # First fill with bricks; then refine some layers
-        min_x = first_nonzero_idx(voxel_subset.sum(axis=(1, 2)))
-        max_x = self.max_x - first_nonzero_idx(voxel_subset.sum(axis=(1, 2))[::-1])
-        min_y = first_nonzero_idx(voxel_subset.sum(axis=(0, 2)))
-        max_y = self.max_y - first_nonzero_idx(voxel_subset.sum(axis=(0, 2))[::-1])
-        voxel_subset = voxel_subset[min_x:max_x, min_y:max_y, min_z:max_z]
-
         if reverse_layer_order:
             for z in reversed(range(min_z, max_z)):
                 layer_brickify_fn(voxel_subset, z)
@@ -290,25 +259,64 @@ class Voxel2Brick:
             b3 = self.bricks.add_brick(merged_brick)
             self._add_mergeable_pairs_to_queue(b3, pq, voxel_subset)
 
-    def _add_mergeable_pairs_to_queue(self, node_id: int, pq: PriorityQueue, voxel_subset: np.ndarray):
-        neighbors = k_ring_neighbors(node_id, 1, self.bricks.neighbor_graph)
-        for neighbor in neighbors:
-            b1 = self.bricks.bricks[node_id]
-            b2 = self.bricks.bricks[neighbor]
-            merged_brick = get_merged_brick(b1, b2)
-            if merged_brick is None:
+    def _add_mergeable_pairs_to_queue(self, b1: int, pq: PriorityQueue, voxel_subset: np.ndarray) -> None:
+        for b2 in self.bricks.neighbor_graph.neighbors(b1):
+            brick1, brick2 = self.bricks.bricks[b1], self.bricks.bricks[b2]
+            if brick2.z != brick1.z or not voxel_subset[brick2.slice].all():
                 continue
-            if not voxel_subset[merged_brick.slice].all():
-                continue
-            pq.put((self._merge_priority(merged_brick), node_id, neighbor, merged_brick))
+            merged_brick = get_merged_brick(brick1, brick2)
+            if merged_brick:
+                pq.put((self.rng.uniform(0, 1), b1, b2, merged_brick))
 
-    def _merge_priority(self, brick: Brick):
-        return -brick.area, self.rng.uniform()
+    def _find_critical_voxels_connectivity(self) -> np.ndarray:
+        """
+        From the Legolization paper
+        """
+        nodes = list(self.bricks.bricks.keys())
+        pvals = np.array([self._num_neighboring_components(node) - 1
+                          for node in nodes], dtype=float)
+        pvals /= pvals.sum()
+
+        selected_node_idx = np.argmax(self.rng.multinomial(1, pvals))
+        weakest_node = nodes[selected_node_idx]
+        return self._get_critical_voxels(weakest_node)
+
+    def _num_neighboring_components(self, node: int) -> int:
+        components = (
+                    {self.bricks.node2component()[neighbor] for neighbor in self.bricks.neighbor_graph.neighbors(node)}
+                    | {self.bricks.node2component()[node]})
+        return len(components)
+
+    def _find_critical_voxels_stability(self, stability: np.ndarray) -> np.ndarray:
+        """
+        From the Legolization paper. Returns bricks surrounding the weakest brick in the structure
+        """
+        # Find weakest node in structure
+        if stability.max() < 1.0:
+            return np.zeros_like(self.voxels)
+        weakest_node_idx = np.unravel_index(np.argmax(stability), stability.shape)
+        weakest_node = self.bricks.voxel_bricks[weakest_node_idx]
+        return self._get_critical_voxels(weakest_node)
+
+    def _get_critical_voxels(self, critical_node) -> np.ndarray:
+        critical_nodes = k_ring_neighbors(critical_node, self._k_ring_size(), self.bricks.neighbor_graph)
+        critical_bricks = [self.bricks.bricks[n] for n in critical_nodes]
+        critical_voxels = np.zeros_like(self.voxels)
+        for brick in critical_bricks:
+            critical_voxels[brick.slice] = 1
+        return critical_voxels
+
+    def _k_ring_size(self) -> int:
+        return self.n_failures // 10 + 1
 
 
-def voxel2brick(voxels: np.ndarray, max_failures: int = 10, seed: int = 42) -> BrickStructure:
-    """Convenience wrapper to run the full Voxel2Brick pipeline."""
-    v2b = Voxel2Brick(voxels, max_failures=max_failures, seed=seed)
-    bricks = v2b()
-    return BrickStructure(bricks, world_dim=voxels.shape[0])
+def voxel2brick(voxels: np.ndarray, **kwargs) -> BrickStructure:
+    v2l = Voxel2Brick(voxels, **kwargs)
+    bricks = v2l()
 
+    bricks_by_layer = {z: [] for z in range(v2l.max_z)}
+    for brick in bricks:
+        bricks_by_layer[brick.z].append(brick)
+
+    directed_brick_graph = plan_robotic_operation(bricks_by_layer)
+    return BrickStructure.from_json(directed_brick_graph)

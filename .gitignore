@@ -1,0 +1,20 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+uv.lock
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+
+# Local runs / artifacts
+runs/
+demo_*.txt
+demo_*.ldr
+demo_*.png
+test_*.txt
+test_*.ldr
+test_*.png
+

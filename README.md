@@ -23,6 +23,7 @@
 
   scripts/
     mesh2brick_cli.py         # CLI：mesh -> bricks（txt + ldr）
+    mesh2brick_render_cli.py  # CLI：mesh -> bricks + PNG（本地集成渲染）
 
   src/
     mesh2brick_local/
@@ -48,7 +49,7 @@
 
 建议使用 [uv](https://docs.astral.sh/uv/) 管理 Python 环境。
 
-### 1. Python & 依赖
+### 1. Python & 依赖（包含本地渲染）
 
 `pyproject.toml` 中声明了依赖：
 
@@ -57,6 +58,7 @@
 - `networkx`
 - `cvxpy`
 - `highspy`
+- `bpy==4.4.0`（Blender Python，用于本地 PNG 渲染）
 
 要求 Python 版本：`>=3.11,<3.12`。
 
@@ -71,7 +73,7 @@ uv sync
 
 ---
 
-## 快速上手：mesh → 积木结构
+## 快速上手：mesh → 积木结构（不渲染）
 
 假设你有一个 3D 模型 `your_model.obj`，在项目根目录下执行：
 
@@ -120,34 +122,46 @@ Finished in time: 139.2707 s | # bricks: 216 | # connected components: 1 | # min
 
 ---
 
-## 结果可视化（渲染图片）
+## 一条命令：mesh → 积木 + PNG（本地渲染）
 
-本项目本身只负责 mesh→bricks，不直接集成 Blender 渲染。你有两种推荐方式：
+本项目已经集成了渲染逻辑（`ImportLDraw` + `bpy 4.4.0` + 本地 `render_bricks`），可以直接从 3D 模型得到 PNG。
 
-### 1. 复用 BrickGPT 渲染脚本（本机已配置）
-
-在 BrickGPT 仓库中，你可以用现有的 `render_bricks.py`：
+示例（项目根目录）：
 
 ```bash
-cd /Users/jqwang/120-黑客马拉松-1026/01-参赛项目-积木/BrickGPT
-
-uv run python src/brickgpt/render_bricks.py \
-  --in_file /Users/jqwang/134-lego-gpt/02-3dmodel-brick/runs/your_model_bricks.ldr \
-  --out_file /Users/jqwang/134-lego-gpt/02-3dmodel-brick/runs/your_model_bricks.png
+uv run python scripts/mesh2brick_render_cli.py \
+  --mesh 1735_high.obj \
+  --out-base runs/demo_1735_local \
+  --world-dim 20 \
+  --x-rotation 90
 ```
 
-前提：
+行为：
 
-- `ImportLDraw` 与 `~/ldraw` 零件库已配置（你之前能渲染 BrickGPT 结果说明已经 OK）；
-- `bpy` 在当前虚拟环境中可用。
+1. 用 `Mesh2Brick` 将 `1735_high.obj` 拆成积木结构；
+2. 输出：
+   - `runs/demo_1735_local.txt`
+   - `runs/demo_1735_local.ldr`
+3. 调用本项目内的 `model2brick_render/render_bricks.py` 渲染：
+   - `runs/demo_1735_local.png`
 
-### 2. 使用任意 LDraw 兼容软件
+你可以直接：
 
-直接打开 `runs/your_model_bricks.ldr` 即可：
+```bash
+open runs/demo_1735_local.png
+```
 
-- LDView
-- LeoCAD
-- 或任何支持 LDraw 的工具。
+查看渲染结果。
+
+只要你的 `~/ldraw` 零件库和 ImportLDraw 已按 BrickGPT 的说明配置好，这条命令同样适用于任意 `OBJ/STL`：
+
+```bash
+uv run python scripts/mesh2brick_render_cli.py \
+  --mesh /path/to/your_model.obj \
+  --out-base runs/your_model_bricks \
+  --world-dim 20 \
+  --x-rotation 90
+```
 
 ---
 
@@ -227,4 +241,3 @@ git push -u origin main
 
    - 用 Gradio/Streamlit 做一个“拖模型 → 出砖结构 → 按钮渲染”的小应用；
    - 或与现有的 fortrot-ai / Hunyuan3D 工程打通，可视化整个 pipeline。
-

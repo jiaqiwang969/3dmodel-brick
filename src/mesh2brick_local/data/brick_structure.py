@@ -5,13 +5,14 @@ from dataclasses import dataclass
 import networkx as nx
 import numpy as np
 
-from mesh2brick_local.data.brick_library import (
-    brick_library,
-    dimensions_to_brick_id,
-    brick_id_to_dimensions,
-    brick_id_to_part_id,
-    part_id_to_brick_id,
-)
+from mesh2brick_local.data.brick_library import (brick_library, dimensions_to_brick_id, brick_id_to_dimensions,
+                                           brick_id_to_part_id, part_id_to_brick_id)
+# Use the open-source CVXPy + HiGHS implementation by default.
+# To guarantee identical behavior to StableLego's open solver on their cases,
+# route through a compatibility bridge that invokes their reference solver.
+# Prefer the in-repo open-source solver (CVXPy + HiGHS) to avoid requiring
+# an external StableLego checkout at repo root. The interface matches the
+# bridge and the original Gurobi version.
 from mesh2brick_local.stability_analysis.stability_analysis_open_cvxpy import (
     StabilityConfig,
     stability_score,
@@ -23,7 +24,6 @@ class Brick:
     """
     Represents a 1-unit-tall rectangular brick.
     """
-
     h: int
     w: int
     x: int
@@ -47,11 +47,11 @@ class Brick:
         return self.h * self.w
 
     @property
-    def slice_2d(self) -> tuple[slice, slice]:
+    def slice_2d(self) -> (slice, slice):
         return slice(self.x, self.x + self.h), slice(self.y, self.y + self.w)
 
     @property
-    def slice(self) -> tuple[slice, slice, int]:
+    def slice(self) -> (slice, slice, int):
         return *self.slice_2d, self.z
 
     def __repr__(self):
@@ -59,39 +59,39 @@ class Brick:
 
     def to_json(self) -> dict:
         return {
-            "brick_id": self.brick_id,
-            "x": self.x,
-            "y": self.y,
-            "z": self.z,
-            "ori": self.ori,
+            'brick_id': self.brick_id,
+            'x': self.x,
+            'y': self.y,
+            'z': self.z,
+            'ori': self.ori,
         }
 
     def to_txt(self) -> str:
-        return f"{self.h}x{self.w} ({self.x},{self.y},{self.z})\n"
+        return f'{self.h}x{self.w} ({self.x},{self.y},{self.z})\n'
 
     def to_ldr(self, base_height: float = 0) -> str:
         x = (self.x + self.h * 0.5) * 20
         z = (self.y + self.w * 0.5) * 20
         y = (self.z + base_height) * -24
-        matrix = "0 0 1 0 1 0 -1 0 0" if self.ori == 0 else "-1 0 0 0 1 0 0 0 -1"
-        line = f"1 115 {x} {y} {z} {matrix} {self.part_id}\n"
-        step_line = "0 STEP\n"
+        matrix = '0 0 1 0 1 0 -1 0 0' if self.ori == 0 else '-1 0 0 0 1 0 0 0 -1'
+        line = f'1 115 {x} {y} {z} {matrix} {self.part_id}\n'
+        step_line = '0 STEP\n'
         return line + step_line
 
     @classmethod
     def from_json(cls, brick_json: dict):
-        h, w = brick_id_to_dimensions(brick_json["brick_id"])
-        if brick_json["ori"] == 1:
+        h, w = brick_id_to_dimensions(brick_json['brick_id'])
+        if brick_json['ori'] == 1:
             h, w = w, h
-        x, y, z = brick_json["x"], brick_json["y"], brick_json["z"]
+        x, y, z = brick_json['x'], brick_json['y'], brick_json['z']
         return cls(h=h, w=w, x=x, y=y, z=z)
 
     @classmethod
     def from_txt(cls, brick_txt: str):
         brick_txt = brick_txt.strip()
-        match = re.fullmatch(r"(\d+)x(\d+) \((\d+),(\d+),(\d+)\)", brick_txt)
+        match = re.fullmatch(r'(\d+)x(\d+) \((\d+),(\d+),(\d+)\)', brick_txt)
         if match is None:
-            raise ValueError(f"Text Format brick is ill-formatted: {brick_txt}")
+            raise ValueError(f'Text Format brick is ill-formatted: {brick_txt}')
 
         h, w, x, y, z = map(int, match.group(1, 2, 3, 4, 5))
         return cls(h=h, w=w, x=x, y=y, z=z)
@@ -100,15 +100,15 @@ class Brick:
     def from_ldr(cls, brick_ldr: str):
         ldr_components = brick_ldr.strip().split()
         match ldr_components:
-            case ["1", _, x0, y0, z0, *matrix, part_id]:
+            case ['1', _, x0, y0, z0, *matrix, part_id]:
                 x0, y0, z0 = map(float, (x0, y0, z0))
-                matrix_str = " ".join(matrix)
-                if matrix_str == "0 0 1 0 1 0 -1 0 0":
+                matrix_str = ' '.join(matrix)
+                if matrix_str == '0 0 1 0 1 0 -1 0 0':
                     ori = 0
-                elif matrix_str == "-1 0 0 0 1 0 0 0 -1":
+                elif matrix_str == '-1 0 0 0 1 0 0 0 -1':
                     ori = 1
                 else:
-                    raise ValueError(f"Invalid transformation matrix: {matrix_str}")
+                    raise ValueError(f'Invalid transformation matrix: {matrix_str}')
 
                 h, w = brick_id_to_dimensions(part_id_to_brick_id(part_id))
                 if ori == 1:
@@ -134,13 +134,11 @@ class BrickStructure:
         # Check if structure starts at ground level
         z0 = min((brick.z for brick in bricks), default=0)
         if z0 != 0:
-            warnings.warn("Brick structure does not start at ground level z=0.")
+            warnings.warn('Brick structure does not start at ground level z=0.')
 
         # Build structure from bricks
         self.bricks = []
-        self.voxel_occupancy = np.zeros(
-            (world_dim, world_dim, world_dim), dtype=int
-        )
+        self.voxel_occupancy = np.zeros((world_dim, world_dim, world_dim), dtype=int)
         for brick in bricks:
             self.add_brick(brick)
 
@@ -159,10 +157,10 @@ class BrickStructure:
         return {str(i + 1): brick.to_json() for i, brick in enumerate(self.bricks)}
 
     def to_txt(self) -> str:
-        return "".join([brick.to_txt() for brick in self.bricks])
+        return ''.join([brick.to_txt() for brick in self.bricks])
 
     def to_ldr(self) -> str:
-        return "".join([brick.to_ldr() for brick in self.bricks])
+        return ''.join([brick.to_ldr() for brick in self.bricks])
 
     def add_brick(self, brick: Brick) -> None:
         self.bricks.append(brick)
@@ -177,13 +175,8 @@ class BrickStructure:
         return any(not self.brick_in_bounds(brick) for brick in self.bricks)
 
     def brick_in_bounds(self, brick: Brick) -> bool:
-        return (
-            all(
-                slice_.start >= 0 and slice_.stop <= self.world_dim
-                for slice_ in brick.slice_2d
-            )
-            and 0 <= brick.z < self.world_dim
-        )
+        return (all(slice_.start >= 0 and slice_.stop <= self.world_dim for slice_ in brick.slice_2d)
+                and 0 <= brick.z < self.world_dim)
 
     def has_collisions(self) -> bool:
         return np.any(self.voxel_occupancy > 1)
@@ -197,13 +190,10 @@ class BrickStructure:
     def brick_floats(self, brick: Brick) -> bool:
         if brick.z == 0:
             return False  # Supported by ground
-        if np.any(
-            self.voxel_occupancy[brick.slice_2d[0], brick.slice_2d[1], brick.z - 1]
-        ):
+        if np.any(self.voxel_occupancy[brick.slice_2d[0], brick.slice_2d[1], brick.z - 1]):
             return False  # Supported from below
         if brick.z != self.world_dim - 1 and np.any(
-            self.voxel_occupancy[brick.slice_2d[0], brick.slice_2d[1], brick.z + 1]
-        ):
+                self.voxel_occupancy[brick.slice_2d[0], brick.slice_2d[1], brick.z + 1]):
             return False  # Supported from above
         return True
 
@@ -214,40 +204,29 @@ class BrickStructure:
 
     def stability_scores(self) -> np.ndarray:
         if self.has_collisions():
-            raise ValueError(
-                "Cannot compute stability scores - structure has colliding bricks."
-            )
+            raise ValueError('Cannot compute stability scores - structure has colliding bricks.')
         if self.has_out_of_bounds_bricks():
-            raise ValueError(
-                "Cannot compute stability scores - structure has out of bounds bricks."
-            )
-        scores, _, _, _, _ = stability_score(
-            self.to_json(),
-            brick_library,
-            StabilityConfig(world_dimension=(self.world_dim,) * 3),
-        )
+            raise ValueError('Cannot compute stability scores - structure has out of bounds bricks.')
+        scores, _, _, _, _ = stability_score(self.to_json(), brick_library,
+                                             StabilityConfig(world_dimension=(self.world_dim,) * 3))
         return scores
 
     @classmethod
     def from_json(cls, bricks_json: dict):
-        bricks = [
-            Brick.from_json(v) for k, v in bricks_json.items() if k.isdigit()
-        ]
+        bricks = [Brick.from_json(v) for k, v in bricks_json.items() if k.isdigit()]
         return cls(bricks)
 
     @classmethod
     def from_txt(cls, bricks_txt: str):
-        bricks_txt = bricks_txt.split("\n")
+        bricks_txt = bricks_txt.split('\n')
         bricks_txt = [b for b in bricks_txt if b.strip()]  # Remove blank lines
         bricks = [Brick.from_txt(brick) for brick in bricks_txt]
         return cls(bricks)
 
     @classmethod
     def from_ldr(cls, bricks_ldr: str):
-        bricks_ldr = bricks_ldr.split("0 STEP")  # Split on step lines
-        bricks_ldr = [
-            b for b in bricks_ldr if b.strip()
-        ]  # Remove blank or whitespace-only lines
+        bricks_ldr = bricks_ldr.split('0 STEP')  # Split on step lines
+        bricks_ldr = [b for b in bricks_ldr if b.strip()]  # Remove blank or whitespace-only lines
         bricks = [Brick.from_ldr(brick) for brick in bricks_ldr]
         return cls(bricks)
 
@@ -258,9 +237,7 @@ class ConnectivityBrickStructure:
     """
 
     def __init__(self, shape: tuple[int, int, int]):
-        self.voxel_bricks = np.zeros(
-            shape, dtype=int
-        )  # Which brick occupies each voxel; 0 = no brick
+        self.voxel_bricks = np.zeros(shape, dtype=int)  # Which brick occupies each voxel; 0 = no brick
         self.bricks = {}  # Dictionary node_id -> brick
         self.node_id_counter = 0
 
@@ -297,9 +274,7 @@ class ConnectivityBrickStructure:
 
     def connected_components(self):
         if self._connected_components is None:
-            self._connected_components = list(
-                nx.connected_components(self.connection_graph)
-            )
+            self._connected_components = list(nx.connected_components(self.connection_graph))
         return self._connected_components
 
     def component_labels(self) -> np.ndarray:
@@ -313,13 +288,9 @@ class ConnectivityBrickStructure:
 
     def node2component(self) -> dict[int, int]:
         if self._node2component is None:
-            self._node2component = {
-                node: component_idx + 1
-                for component_idx, component in enumerate(
-                    self.connected_components()
-                )
-                for node in component
-            }
+            self._node2component = {node: component_idx + 1
+                                    for component_idx, component in enumerate(self.connected_components())
+                                    for node in component}
         return self._node2component
 
     def stability_score(self) -> np.ndarray:
@@ -333,7 +304,7 @@ class ConnectivityBrickStructure:
         self._reset_cache()
 
         if self.voxel_bricks[brick.slice].any():  # Brick overlaps other bricks on layer
-            raise ValueError(f"Cannot place brick {brick} due to collisions")
+            raise ValueError(f'Cannot place brick {brick} due to collisions')
 
         self.node_id_counter += 1
         node = self.node_id_counter
@@ -343,48 +314,22 @@ class ConnectivityBrickStructure:
         # Update graph edges
         self.connection_graph.add_node(node)
         self.neighbor_graph.add_node(node)
-        vert_neighbors = (
-            {
-                (node, self.voxel_bricks[x, y, brick.z - 1])
-                for x in range(brick.x, brick.x + brick.h)
-                for y in range(brick.y, brick.y + brick.w)
-                if brick.z > 0
-            }
-            | {
-                (node, self.voxel_bricks[x, y, brick.z + 1])
-                for x in range(brick.x, brick.x + brick.h)
-                for y in range(brick.y, brick.y + brick.w)
-                if brick.z + 1 < self.max_z
-            }
-        )
-        vert_neighbors = list(
-            filter(lambda e: e[1] != 0, vert_neighbors)
-        )  # Remove connections with empty bricks
-        horz_neighbors = (
-            {
-                (node, self.voxel_bricks[brick.x - 1, y, brick.z])
-                for y in range(brick.y, brick.y + brick.w)
-                if brick.x > 0
-            }
-            | {
-                (node, self.voxel_bricks[brick.x + brick.h, y, brick.z])
-                for y in range(brick.y, brick.y + brick.w)
-                if brick.x + brick.h < self.max_x
-            }
-            | {
-                (node, self.voxel_bricks[x, brick.y - 1, brick.z])
-                for x in range(brick.x, brick.x + brick.h)
-                if brick.y > 0
-            }
-            | {
-                (node, self.voxel_bricks[x, brick.y + brick.w, brick.z])
-                for x in range(brick.x, brick.x + brick.h)
-                if brick.y + brick.w < self.max_y
-            }
-        )
-        horz_neighbors = list(
-            filter(lambda e: e[1] != 0, horz_neighbors)
-        )  # Remove connections with empty bricks
+        vert_neighbors = ({(node, self.voxel_bricks[x, y, brick.z - 1])
+                           for x in range(brick.x, brick.x + brick.h) for y in range(brick.y, brick.y + brick.w)
+                           if brick.z > 0} |
+                          {(node, self.voxel_bricks[x, y, brick.z + 1])
+                           for x in range(brick.x, brick.x + brick.h) for y in range(brick.y, brick.y + brick.w)
+                           if brick.z + 1 < self.max_z})
+        vert_neighbors = list(filter(lambda e: e[1] != 0, vert_neighbors))  # Remove connections with empty bricks
+        horz_neighbors = ({(node, self.voxel_bricks[brick.x - 1, y, brick.z])
+                           for y in range(brick.y, brick.y + brick.w) if brick.x > 0} |
+                          {(node, self.voxel_bricks[brick.x + brick.h, y, brick.z])
+                           for y in range(brick.y, brick.y + brick.w) if brick.x + brick.h < self.max_x} |
+                          {(node, self.voxel_bricks[x, brick.y - 1, brick.z])
+                           for x in range(brick.x, brick.x + brick.h) if brick.y > 0} |
+                          {(node, self.voxel_bricks[x, brick.y + brick.w, brick.z])
+                           for x in range(brick.x, brick.x + brick.h) if brick.y + brick.w < self.max_y})
+        horz_neighbors = list(filter(lambda e: e[1] != 0, horz_neighbors))  # Remove connections with empty bricks
         self.connection_graph.add_edges_from(vert_neighbors)
         self.neighbor_graph.add_edges_from(vert_neighbors + horz_neighbors)
 
@@ -415,4 +360,3 @@ class ConnectivityBrickStructure:
             removed_bricks.append(brick)
             self.remove_brick(node)
         return removed_bricks
-
