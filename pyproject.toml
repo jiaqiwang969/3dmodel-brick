@@ -1,0 +1,21 @@
+[project]
+name = "model2brick-local"
+version = "0.1.0"
+description = "Local 3D mesh (OBJ/STL) to LEGO brick structure converter"
+readme = "README.md"
+authors = [
+    { name = "model2brick-local" },
+]
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy<2",
+    "open3d",
+    "networkx",
+    "cvxpy",
+    "highspy",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
